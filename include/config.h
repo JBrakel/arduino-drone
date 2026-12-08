@@ -69,5 +69,50 @@ typedef struct {
 
 // --------------------------------------------------------
 
+// I2C
+#define I2C_FREQ                100000UL   // 100 KHz
+#define MPU6050_WHO_AM_I        0x75
+#define MPU6050_WHO_AM_I_VALUE  0x68
+#define MPU6050_ERR_WRONG_ID    0x01
+#define MPU6050_PWR_MGMT_1      0x6B
+
+// --------------------------------------------------------
+
+// MPU6050
+#define MPU6050_ADDR 0x68
+#define ACCEL_XOUT_H 0x3B
+
+#define ACCEL_SCALE 16384.0f
+#define GYRO_SCALE  131.0f
+
+#define MPU6050_CALIBRATION_RUNS_DISCARD    20
+#define MPU6050_CALIBRATION_RUNS            500
+#define MPU6050_ERR_BAD_ARG                 0x02
+#define MPU6050_EEPROM_MAGIC                0xA5C3
+#define MPU6050_ERR_NOT_CALIBRATED          0x03
+#define MPU6050_CONFIG                      0x1A
+#define MPU6050_DLPF_42HZ                   0x03
+
+typedef struct{
+  // acc in g
+  float acc_x;
+  float acc_y;
+  float acc_z;
+  // gyro in °/s
+  float gyro_x;
+  float gyro_y;
+  float gyro_z;
+} ImuData;
+
+typedef struct{
+  uint16_t magic;   // "EEPROM holds valid data"
+  float acc_x;
+  float acc_y;
+  float acc_z;
+  // gyro measured at every start!
+}Mpu6050Calib;
+
+// --------------------------------------------------------
+
 
 #endif

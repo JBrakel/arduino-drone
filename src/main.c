@@ -13,6 +13,8 @@
 #include "nrf.h"
 #include "nrf24l01.h"
 #include "shared.h"
+#include "i2c.h"
+#include "mpu6050.h"
 
 #define MOTOR_FL LED_PIN_RIGHT // CW
 #define MOTOR_FR LED_PIN_DOWN  // CCW
@@ -81,6 +83,32 @@ int main(){
   nrf_init();
   nrf_config_rx();
 
+  i2c_init();
+  uint8_t err = mpu6050_init();
+
+  char buffer[128];
+  ImuData imu;
+  char ch;
+
+  if(err){
+      snprintf(buffer, sizeof(buffer), "init failed: 0x%02X\r\n", err);
+      usart_tx(buffer);
+      while(1){}
+  }
+
+  // calibrate gyro
+  err = mpu6050_calibrate_gyro(MPU6050_CALIBRATION_RUNS);
+  if(err){
+      sprintf(buffer, "calib failed: 0x%02X\r\n", err);
+      usart_tx(buffer);
+      while(1){}
+  }
+
+  // load offsets from EEPROM
+  err = mpu6050_load_offsets();
+  if(err){ usart_tx("accel not calibrated - send 'c' on a level surface\r\n"); }
+  else{ usart_tx("accel offsets loaded\r\n"); }
+
   // Enable global interrupts
   sei();
 
@@ -89,7 +117,7 @@ int main(){
   
   int16_t x_left, y_left, x_right, y_right;
   uint8_t sw_left, sw_right, pressed_left, pressed_right;
-  char buffer[120];
+  // char buffer[120];
   uint8_t threshold = 15;
 
   int16_t throttle = 0;
@@ -110,8 +138,29 @@ int main(){
   uint8_t IS_PID = 0;
   
   while(1){
+
+    // calibration acc if needed
+    if(throttle == 0 && usart_rx(&ch) && ch == 'c'){
+      usart_tx("level calibration - frame level, don't move...\r\n");
+      err = mpu6050_calibrate_accel(MPU6050_CALIBRATION_RUNS);
+      if(err){
+        sprintf(buffer, "calib accel failed: 0x%02X\r\n", err);
+        usart_tx(buffer);
+        continue;
+      }
+      mpu6050_save_offsets();
+      usart_tx("saved.\r\n");
+    }
+
     if (IS_NEW_DATA) {
       IS_NEW_DATA = 0;
+      
+      // read IMU
+      err = mpu6050_read(&imu);
+      if(err){
+        sprintf(buffer, "Read failed: 0x%02X\r\n", err);
+        usart_tx(buffer);
+      }
 
       // Extract joystick data
       x_left = joysticks.left.x;
@@ -169,6 +218,8 @@ int main(){
         // --------------------------------------------------------
 
         // IMU Sensor - Measured behavior
+        // NOTE: stays a placeholder for now. PID needs ANGLES (roll/pitch in °),
+        //       imu only has g and °/s. Angles come with micros()/dt + filter.
         float sensor_roll  = 0.0f;
         float sensor_pitch = 0.0f;
         float sensor_yaw   = 0.0f;
@@ -281,10 +332,13 @@ int main(){
       // --------------------------------------------------------
 
       // Printing
-      sprintf(buffer, "(%4d, %4d, %4d), (%4d, %4d, %4d)", x_left, y_left, pressed_left, x_right, y_right, pressed_right);
+      sprintf(
+        buffer, "acc = (%.2f, %.2f, %.2f) | gyro = (%.2f, %.2f, %.2f) \r\n", 
+        imu.acc_x, imu.acc_y, imu.acc_z, imu.gyro_x, imu.gyro_y, imu.gyro_z
+      );
+      // sprintf(buffer,"(%4d, %4d, %4d), (%4d, %4d, %4d)\r\n", x_left, y_left, pressed_left, x_right, y_right, pressed_right);
       // sprintf(buffer, "OCR0A=%3d  ", OCR0A);
       usart_tx(buffer);  
-      usart_tx("\n");
     }
   }
 } 

@@ -19,4 +19,11 @@ void usart_init(void);
  */
 void usart_tx(char *data);
 
+/**
+ * @brief Receive one character via USART0 (non-blocking)
+ * @param c Pointer where the received character is stored
+ * @return 1 if a character was received, 0 if nothing arrived
+ */
+uint8_t usart_rx(char *c);
+
 #endif // USART_H

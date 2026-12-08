@@ -30,3 +30,9 @@ void usart_tx(char *data){
     i++;
   }
 }
+
+uint8_t usart_rx(char *c){
+  if(!(UCSR0A & (1 << RXC0))){ return 0; }
+  *c = UDR0;
+  return 1;
+}

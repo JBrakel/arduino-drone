@@ -63,5 +63,10 @@ The code in this repository is written in **pure C** (direct register access, no
 - basic throttle / yaw / pitch / roll motor mixing
 - UART output for debugging
 
-> ⚠️ **This code is not a flight controller.**  
-> To actually fly the drone, we use **[MultiWii](https://github.com/multiwii)**.
+<!-- > ⚠️ **This code is not a flight controller.**  
+> To actually fly the drone, we use **[MultiWii](https://github.com/multiwii)**. -->
+
+TODOS:
+- add further images
+- this project provides a custom and naive flight controller
+- explain how calibration works: press 'c', samples are averaged and offset automatically subtracted.
