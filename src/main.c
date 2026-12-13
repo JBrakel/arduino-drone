@@ -16,61 +16,26 @@
 #include "i2c.h"
 #include "mpu6050.h"
 #include "timer.h"
+#include "pid.h"
 
 #define MOTOR_FL LED_PIN_RIGHT // CW
 #define MOTOR_FR LED_PIN_DOWN  // CCW
 #define MOTOR_RL LED_PIN_UP    // CCW
 #define MOTOR_RR LED_PIN_LEFT  // CW
 
-typedef struct {
-  float kp;
-  float ki;
-  float kd;
-
-  float error_prev;
-  float integral;
-} PID;
-
-
+// TODO tune PID params
+// TODO I2C timeouts, so a corrupted transfer gives an error instead of hanging.
+// TODO The watchdog, so if the loop still hangs, the chip resets and the motors go off.
+// TODO angle mode
 // TODO rename LED_PIN to MOTOR positions
-
 
 // Global variables
 volatile uint8_t IS_NEW_DATA = 0;
 volatile DualJoystickPacket joysticks;
 
-/* TODO: rate-mode start gains
- * Now the PID works on RATES: error in °/s (up to ±200), output is added
- * to the PWM value (0..255). kp = 1.2 would give 240 at full stick -> far
- * too much. Start small, P only:
- *   roll/pitch: kp ≈ 0.3, ki = 0, kd = 0
- *   yaw:        kp ≈ 0.5, ki = 0, kd = 0
- * Tune later (props on, tied down / held): raise kp until it starts to
- * oscillate, then back off ~30 %. ki/kd come after that.
- */
-PID pid_roll  = { .kp = 1.2, .ki = 0.0, .kd = 0.04 };
-PID pid_pitch = { .kp = 1.2, .ki = 0.0, .kd = 0.04 };
-PID pid_yaw   = { .kp = 2.0, .ki = 0.0, .kd = 0.0 };
-
-/* TODO: void pid_reset(PID *pid) – set integral and error_prev to 0.
- * Call it for all three PIDs while throttle == 0 (on the ground).
- * Why: otherwise the integral collects errors on the ground (e.g. from
- * carrying the drone) and kicks the motors at take-off ("I-term windup").
- */
-
-// PID controller
-float pid_compute(PID *pid, float desired, float measured, float dt){
-  float error = desired - measured;
-  pid->integral += error * dt;
-  
-  float derivative = (error - pid->error_prev) / dt;
-  float output = pid->kp * error + 
-                 pid->ki * pid->integral + 
-                 pid->kd * derivative;
-
-  pid->error_prev = error;
-  return output;
-}
+PID pid_roll  = { .kp = 0.3, .ki = 0.0, .kd = 0.0 };
+PID pid_pitch = { .kp = 0.3, .ki = 0.0, .kd = 0.0 };
+PID pid_yaw   = { .kp = 0.5, .ki = 0.0, .kd = 0.0 };
 
 // Interrupts
 ISR(INT0_vect){
@@ -90,12 +55,10 @@ int main(){
 
   // Init
   usart_init();
-  // switch_init();
   adc_init();
   led_init();
   pwm_init();
   timer_init();
-
   spi_init();
   nrf_init();
   nrf_config_rx();
@@ -126,87 +89,38 @@ int main(){
   if(err){ usart_tx("accel not calibrated - send 'c' on a level surface\r\n"); }
   else{ usart_tx("accel offsets loaded\r\n"); }
 
+  nrf_write_register(NRF_REG_STATUS, 0x70);
+  
   // Enable global interrupts
   sei();
-    
 
-  nrf_write_register(NRF_REG_STATUS, 0x70);
-
-  
-  int16_t x_left, y_left, x_right, y_right;
-  uint8_t sw_left, sw_right, pressed_left, pressed_right;
-  // char buffer[120];
+  int16_t x_left = 0, y_left = 0, x_right = 0, y_right = 0;
+  uint8_t sw_left, sw_right;
   uint8_t threshold = 15;
+  uint8_t pressed_left, pressed_right;
 
   int16_t throttle = 0;
-  int16_t yaw = 0;
-  int16_t pitch = 0;
-  int16_t roll = 0;
   int16_t pwm_fl = 0;
   int16_t pwm_fr = 0;
   int16_t pwm_rl = 0;
   int16_t pwm_rr = 0;
 
   uint8_t step_throttle = 10;
-  uint8_t step_yaw = 10;
-  uint8_t step_pitch = 10;
-  uint8_t step_roll = 10;
 
-  uint8_t IS_DEBUGGING = 0;
-  uint8_t IS_PID = 0;
-
-  /* ==========================================================================
-   * TODO: RATE-MODE FLIGHT LOOP – target structure
-   * ==========================================================================
-   * Today everything runs only when a radio packet arrives (~25 Hz, and
-   * irregular). A flight controller needs a FIXED loop rate, independent of
-   * the radio. New order per pass:
-   *
-   *   A. TIMING     wait until LOOP_US has passed since the last pass,
-   *                 dt = measured time in seconds
-   *   B. CALIB      'c' trigger (already done, stays as it is)
-   *   C. RADIO      only IF a packet arrived: copy sticks, deadzone,
-   *                 throttle steps, remember the packet time
-   *   D. FAILSAFE   no packet for FAILSAFE_US -> throttle = 0
-   *   E. IMU        mpu6050_read() EVERY pass
-   *   F. SETPOINTS  sticks -> desired rates in °/s
-   *   G. PID+MIXER  throttle == 0 -> all off + pid_reset()
-   *                 else         -> 3x pid_compute + mixer + clamp
-   *   H. MOTORS     pwm_set() x4  EVERY pass
-   *   I. DEBUG      print only every Nth pass
-   *
-   * A–I is the RUNTIME order per pass. WORK order (test after each step):
-   *   1. pwm.c      Phase Correct PWM 31 kHz  -> throttle 0: motors fully still, no whine
-   *   2. timer.c    micros()                  -> +~1,000,000 per second
-   *   3. A          fixed loop timing         -> print dt ≈ 4000 µs
-   *   4. C, E, H    restructure the loop      -> motors react to throttle as before
-   *   5. I          print every 25th, 38400   -> dt stays ≈ 4000 µs while printing
-   *   6. D          failsafe                  -> remote off -> throttle 0
-   *   7. F, G       setpoints + PID + mixer   -> SIGN TEST, props OFF
-   *   8. tuning     props on, drone tied down / held
-   *
-   * The LED/IS_DEBUGGING branch is not needed for flying – you can drop it.
-   *
-   * Variables you need before the loop:
-   *   uint32_t last_loop   = micros();   start value -> first dt is sane
-   *   uint32_t last_packet = micros();
-   *   uint16_t loop_count  = 0;          for I.
-   *   float dt;
-   * ======================================================================== */
   uint8_t loop_count = 0;
   uint32_t now = micros();
   uint32_t last_loop = micros();
   uint32_t last_packet = micros();
   float dt, max_dt = 0;
 
+  float roll_sp, pitch_sp, yaw_sp;
   while(1){
 
     now = micros();
     if(now - last_loop < LOOP_US){ continue; }
-    dt = (now - last_loop) / 1000000.0f;                                  // us -> s
+    dt = (now - last_loop) / 1000000.0f;
     if (dt > max_dt) max_dt = dt;
     last_loop = now;
-
 
     // calibration acc if needed
     if(throttle == 0 && usart_rx(&ch) && ch == 'c'){
@@ -250,20 +164,10 @@ int main(){
       // --------------------------------------------------------
 
       // Joysticks - Desired behavior
-      // Left joystick (y-axis): Throttle 
       throttle += (y_left > 0) ? step_throttle : (y_left < 0) ? -step_throttle : 0; 
 
       if(throttle > 255) throttle = 255;
       if(throttle < 0) throttle = 0;
-
-      // Left joystick (x-axis): Yaw
-      yaw = (x_left > 0) ? step_yaw : (x_left < 0) ? -step_yaw : 0;
-
-      // Righ joystick (y-axis):
-      pitch = (y_right > 0) ? step_pitch : (y_right < 0) ? -step_pitch : 0;
-
-      // Righ joystick (x-axis):
-      roll = (x_right > 0) ? step_roll : (x_right < 0) ? -step_roll : 0;
     }
 
     // read IMU
@@ -276,108 +180,76 @@ int main(){
     // Failsafe
     if(now - last_packet > FAILSAFE_US){ throttle = 0; }
     
+    // compute setpoints – desired rotation rates in °/s
+    roll_sp  = x_right / 128.0f * RATE_MAX_DPS;
+    pitch_sp = y_right / 128.0f * RATE_MAX_DPS;
+    yaw_sp   = x_left  / 128.0f * RATE_MAX_DPS;
 
-    /* TODO F: SETPOINTS – desired rotation rates in °/s
-      *   The step logic above (roll = ±step_roll) gives only 3 values.
-      *   For rate mode use the stick proportionally instead:
-      *     roll_sp  = x_right / 128.0f * RATE_MAX_DPS;
-      *     pitch_sp = y_right / 128.0f * RATE_MAX_DPS;
-      *     yaw_sp   = x_left  / 128.0f * RATE_MAX_DPS;
-      *   Stick centred (deadzone) -> 0 °/s -> "hold the current attitude".
-      *   Throttle stays the step logic for now.
-      */
+    // IMU measurements
+    float sensor_roll  = imu.gyro_x;
+    float sensor_pitch = imu.gyro_y;
+    float sensor_yaw   = imu.gyro_z;
 
-      // IMU Sensor - Measured behavior
-      /* TODO G: in RATE mode the measured values are simply the gyro rates:
-        *   roll -> imu.gyro_x,  pitch -> imu.gyro_y,  yaw -> imu.gyro_z
-        *   -> the placeholders + "simulate drift" lines can go.
-        *   (assumes the MPU X arrow points to the front – check the board)
-        */
-      float sensor_roll  = 0.0f;
-      float sensor_pitch = 0.0f;
-      float sensor_yaw   = 0.0f;
+    // --------------------------------------------------------
 
-      // Example: simulate small drift
-      sensor_roll += 0.5;
-      sensor_pitch -= 0.2;
+    // PID controller
+    if(throttle == 0){
+      pwm_fl = 0;
+      pwm_fr = 0;
+      pwm_rl = 0;
+      pwm_rr = 0;
+      pid_init(&pid_roll);
+      pid_init(&pid_pitch);
+      pid_init(&pid_yaw);
+    }
+    else{
+      float pid_roll_out = pid_compute(&pid_roll, roll_sp, sensor_roll, dt);
+      float pid_pitch_out = pid_compute(&pid_pitch, pitch_sp, sensor_pitch, dt);
+      float pid_yaw_out = pid_compute(&pid_yaw, yaw_sp, sensor_yaw, dt);
 
-      // --------------------------------------------------------
+      pwm_fl = throttle + pid_roll_out - pid_pitch_out + pid_yaw_out;
+      pwm_fr = throttle - pid_roll_out - pid_pitch_out - pid_yaw_out;
+      pwm_rr = throttle - pid_roll_out + pid_pitch_out + pid_yaw_out;
+      pwm_rl = throttle + pid_roll_out + pid_pitch_out - pid_yaw_out;
+    }
+    
+    // --------------------------------------------------------
+    
+    // Clamping
+    if(pwm_fl > 255) pwm_fl = 255; if(pwm_fl < 0) pwm_fl = 0;
+    if(pwm_fr > 255) pwm_fr = 255; if(pwm_fr < 0) pwm_fr = 0;
+    if(pwm_rl > 255) pwm_rl = 255; if(pwm_rl < 0) pwm_rl = 0;
+    if(pwm_rr > 255) pwm_rr = 255; if(pwm_rr < 0) pwm_rr = 0;
 
-      /* TODO G: PID + MIXER
-        *   - throttle == 0 -> all four pwm = 0 and pid_reset() x3, NO PID
-        *   - else          -> pid_compute(&pid_x, x_sp, gyro, dt) x3 + mixer
-        *   - dt: the MEASURED one from A – delete the fixed 0.01 below
-        *   - IS_PID / the non-PID branch are no longer needed
-        *
-        * SIGN TEST (props OFF, throttle a bit above 0, sticks centred):
-        *   roll the drone by hand to the right (right side goes down)
-        *   -> the RIGHT motors must speed up (they push the side back up).
-        *   Same for pitch (nose down -> front motors faster) and yaw.
-        *   If one axis does the opposite: flip the sign of that gyro value
-        *   (e.g. -imu.gyro_x). A wrong sign = the drone flips instantly.
-        */
-      // PID controller
-      if(IS_PID){
-        // float dt = 0.01;
-        float pid_roll_out = pid_compute(&pid_roll, roll, sensor_roll, dt);
-        float pid_pitch_out = pid_compute(&pid_pitch, pitch, sensor_pitch, dt);
-        float pid_yaw_out = pid_compute(&pid_yaw, yaw, sensor_yaw, dt);
-
-        pwm_fl = throttle + pid_roll_out - pid_pitch_out + pid_yaw_out;
-        pwm_fr = throttle - pid_roll_out - pid_pitch_out - pid_yaw_out;
-        pwm_rr = throttle - pid_roll_out + pid_pitch_out + pid_yaw_out;
-        pwm_rl = throttle + pid_roll_out + pid_pitch_out - pid_yaw_out;
-      }
+    // Apply PWM values to motors
+    pwm_set(MOTOR_FL, pwm_fl);
+    pwm_set(MOTOR_FR, pwm_fr);
+    pwm_set(MOTOR_RL, pwm_rl);
+    pwm_set(MOTOR_RR, pwm_rr);
       
-      // --------------------------------------------------------
+    // --------------------------------------------------------
 
-      // Motor PWM calculation
-      else{
-        pwm_fl = throttle + roll - pitch + yaw;
-        pwm_fr = throttle - roll - pitch - yaw;
-        pwm_rr = throttle - roll + pitch + yaw;
-        pwm_rl = throttle + roll + pitch - yaw;
+    // DEBUG: print every 25th pass (10 Hz)
+    // loop_count++;
+    // if (loop_count >= 25) {
+    //   loop_count = 0;
+    //   sprintf(buffer, "thr=%d g=%d,%d,%d sp=%d,%d,%d pwm=%d,%d,%d,%d dtmax=%lu\r\n",
+    //           throttle,
+    //           (int)(imu.gyro_x * 10), (int)(imu.gyro_y * 10), (int)(imu.gyro_z * 10),
+    //           (int)roll_sp, (int)pitch_sp, (int)yaw_sp,
+    //           pwm_fl, pwm_fr, pwm_rl, pwm_rr,
+    //           (unsigned long)(max_dt * 1000000.0f));
+    //   usart_tx(buffer);
+    //   max_dt = 0;
+    // }
 
-        // Safety: no throttle = all motors off
-        if (throttle == 0) {
-          pwm_fl = pwm_fr = pwm_rl = pwm_rr = 0;
-        }
-      }
-      
-      // Clamping
-      if(pwm_fl > 255) pwm_fl = 255; if(pwm_fl < 0) pwm_fl = 0;
-      if(pwm_fr > 255) pwm_fr = 255; if(pwm_fr < 0) pwm_fr = 0;
-      if(pwm_rl > 255) pwm_rl = 255; if(pwm_rl < 0) pwm_rl = 0;
-      if(pwm_rr > 255) pwm_rr = 255; if(pwm_rr < 0) pwm_rr = 0;
-
-      // Apply PWM values to motors
-      pwm_set(MOTOR_FL, pwm_fl);
-      pwm_set(MOTOR_FR, pwm_fr);
-      pwm_set(MOTOR_RL, pwm_rl);
-      pwm_set(MOTOR_RR, pwm_rr);
-        
-      // --------------------------------------------------------
-
-      // DEBUG: print every 25th pass (10 Hz)
-      loop_count++;
-      if (loop_count >= 25) {
-        loop_count = 0;
-        sprintf(buffer, "thr=%d g=%d,%d,%d pwm=%d,%d,%d,%d dtmax=%lu\r\n",
-                throttle,
-                (int)(imu.gyro_x * 10), (int)(imu.gyro_y * 10), (int)(imu.gyro_z * 10),
-                pwm_fl, pwm_fr, pwm_rl, pwm_rr,
-                (unsigned long)(max_dt * 1000000.0f));
-        usart_tx(buffer);
-        max_dt = 0;
-      }
-
-      // Printing
-      // sprintf(
-      //   buffer, "acc = (%.2f, %.2f, %.2f) | gyro = (%.2f, %.2f, %.2f) \r\n", 
-      //   imu.acc_x, imu.acc_y, imu.acc_z, imu.gyro_x, imu.gyro_y, imu.gyro_z
-      // );
-      // sprintf(buffer,"(%4d, %4d, %4d), (%4d, %4d, %4d)\r\n", x_left, y_left, pressed_left, x_right, y_right, pressed_right);
-      // sprintf(buffer, "OCR0A=%3d  ", OCR0A);
-      // usart_tx(buffer);  
+    // Printing
+    // sprintf(
+    //   buffer, "acc = (%.2f, %.2f, %.2f) | gyro = (%.2f, %.2f, %.2f) \r\n", 
+    //   imu.acc_x, imu.acc_y, imu.acc_z, imu.gyro_x, imu.gyro_y, imu.gyro_z
+    // );
+    // sprintf(buffer,"(%4d, %4d, %4d), (%4d, %4d, %4d)\r\n", x_left, y_left, pressed_left, x_right, y_right, pressed_right);
+    // sprintf(buffer, "OCR0A=%3d  ", OCR0A);
+    // usart_tx(buffer);  
   }
 }

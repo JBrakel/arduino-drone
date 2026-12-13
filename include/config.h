@@ -69,6 +69,18 @@ typedef struct {
 
 // --------------------------------------------------------
 
+// PID
+typedef struct {
+  float kp;
+  float ki;
+  float kd;
+
+  float error_prev;
+  float integral;
+} PID;
+
+// --------------------------------------------------------
+
 // I2C
 #define I2C_FREQ                100000UL   // 100 KHz
 #define MPU6050_WHO_AM_I        0x75
@@ -93,19 +105,6 @@ typedef struct {
 #define MPU6050_CONFIG                      0x1A
 #define MPU6050_DLPF_42HZ                   0x03
 
-// --------------------------------------------------------
-
-// flight loop config
-#define LOOP_US 4000 // 250 Hz
-#define FAILSAFE_US 500000UL
-/* TODO: flight loop config (rate mode)
- * - LOOP_US        loop period in µs. 4000 -> 250 Hz (MPU with DLPF delivers
- *                  1 kHz, I2C read of 14 bytes at 100 kHz takes ~1.6 ms)
- * - RATE_MAX_DPS   rotation rate at full stick, e.g. 200.0f (°/s)
- *                  stick range is -127..128 -> desired = stick / 128 * RATE_MAX_DPS
- * - FAILSAFE_US    no radio packet for this long -> motors off, e.g. 500000UL
- */
-
 typedef struct{
   // acc in g
   float acc_x;
@@ -127,5 +126,11 @@ typedef struct{
 
 // --------------------------------------------------------
 
+// flight loop config
+#define LOOP_US 4000               // 250 Hz
+#define FAILSAFE_US 500000UL
+#define RATE_MAX_DPS 200.0f       // rotation rate at full stick, e.g. 200.0f (°/s)
+
+// --------------------------------------------------------
 
 #endif
