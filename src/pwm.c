@@ -7,22 +7,22 @@ void led_init() {
 
 
 void pwm_init(){
-    // Timer 0 -> PD6 (OC0A), PD5 (OC0B): Fast PWM, 31 kHz
-    TCCR0A |= (1 << WGM01) | (1 << WGM00);   // Fast PWM
+    // Phase correct 8-bit, prescaler 1 → 31.4 kHz
+    // Timer0: PD6 (OC0A), PD5 (OC0B), mode 1 phase correct
+    TCCR0A |= (1 << WGM00);
     TCCR0A |= (1 << COM0A1) | (1 << COM0B1); // Non-inverting
     OCR0A = 0;
     OCR0B = 0;
     TCCR0B |= (1 << CS00);                   // Prescaler = 1
 
-    // Timer 1 -> PB2 (OC1B): Fast PWM 8-bit, 31 kHz
+    // Timer 1
     TCCR1A |= (1 << WGM10);
-    TCCR1B |= (1 << WGM12);                  // Fast PWM 8-bit
     TCCR1A |= (1 << COM1B1);                 // Non-inverting
     OCR1B = 0;
     TCCR1B |= (1 << CS10);                   // Prescaler = 1
 
-    // Timer 2 -> PD3 (OC2B): Fast PWM, 31 kHz
-    TCCR2A |= (1 << WGM21) | (1 << WGM20);   // Fast PWM
+    // Timer 2
+    TCCR2A |= (1 << WGM20);
     TCCR2A |= (1 << COM2B1);                 // Non-inverting
     OCR2B = 0;
     TCCR2B |= (1 << CS20);                   // Prescaler = 1
