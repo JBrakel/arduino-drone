@@ -97,6 +97,7 @@ typedef struct {
 
 // flight loop config
 #define LOOP_US 4000 // 250 Hz
+#define FAILSAFE_US 500000UL
 /* TODO: flight loop config (rate mode)
  * - LOOP_US        loop period in µs. 4000 -> 250 Hz (MPU with DLPF delivers
  *                  1 kHz, I2C read of 14 bytes at 100 kHz takes ~1.6 ms)

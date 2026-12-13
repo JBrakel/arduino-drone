@@ -196,6 +196,7 @@ int main(){
   uint8_t loop_count = 0;
   uint32_t now = micros();
   uint32_t last_loop = micros();
+  uint32_t last_packet = micros();
   float dt, max_dt = 0;
 
   while(1){
@@ -222,6 +223,7 @@ int main(){
 
     if (IS_NEW_DATA) {
       IS_NEW_DATA = 0;
+      last_packet = now;
 
       // Extract joystick data
       cli();
@@ -271,12 +273,8 @@ int main(){
       usart_tx(buffer);
     }
 
-    /* TODO D: FAILSAFE (outside the radio block, every pass)
-         *   - last_packet = now;
-      *   if (now - last_packet > FAILSAFE_US) throttle = 0;
-      *   Why: remote off / out of range -> the last stick values would
-      *   stay forever. With throttle 0, G switches all motors off.
-      */
+    // Failsafe
+    if(now - last_packet > FAILSAFE_US){ throttle = 0; }
     
 
     /* TODO F: SETPOINTS – desired rotation rates in °/s
