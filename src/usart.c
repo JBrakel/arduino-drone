@@ -1,6 +1,7 @@
 #include "usart.h"
 
 void usart_init(){
+  UCSR0A = 0;
   // Set baud rate
   // UBRRnL and UBRRnH – USART Baud Rate Registers
   uint16_t prescale = ((CPU_F)/(16UL*BAUDRATE) - 1);  

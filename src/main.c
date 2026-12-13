@@ -128,8 +128,7 @@ int main(){
 
   // Enable global interrupts
   sei();
-
-  
+    
 
   nrf_write_register(NRF_REG_STATUS, 0x70);
 
@@ -197,21 +196,15 @@ int main(){
   uint8_t loop_count = 0;
   uint32_t now = micros();
   uint32_t last_loop = micros();
-  float dt;
+  float dt, max_dt = 0;
+
   while(1){
 
     now = micros();
     if(now - last_loop < LOOP_US){ continue; }
-    dt = (now - last_loop) / 1000000.0f;        // us -> s
+    dt = (now - last_loop) / 1000000.0f;                                  // us -> s
+    if (dt > max_dt) max_dt = dt;
     last_loop = now;
-
-    loop_count++;
-    if(loop_count >= 250){
-      // sprintf(buffer, "dt=%f\r\n", dt);
-      sprintf(buffer, "dt=%.0f thr=%d\r\n", dt * 1000000.0f, throttle);
-      usart_tx(buffer);
-      loop_count = 0;
-    }
 
 
     // calibration acc if needed
@@ -367,16 +360,19 @@ int main(){
         
       // --------------------------------------------------------
 
-      /* TODO I: DEBUG – print only every Nth pass, e.g. every 25th (= 10 Hz)
-       *   if (++loop_count >= 25) { loop_count = 0; ...print... }
-       *   Why: one 60-char line at 9600 baud blocks ~60 ms -> 15 loop
-       *   passes lost. Even at 10 Hz that is too much -> also raise the baud:
-       *     BAUDRATE 38400 in config.h (16 MHz: UBRR = 25, error 0.2 %)
-       *     monitor_speed = 38400 in platformio.ini
-       *   Short lines, e.g. "sp r=.. | gyro r=.. | pwm fl=.. fr=.. rl=.. rr=..",
-       *   plus dt in µs once to check the loop really runs at 4000 µs.
-       */
-      
+      // DEBUG: print every 25th pass (10 Hz)
+      loop_count++;
+      if (loop_count >= 25) {
+        loop_count = 0;
+        sprintf(buffer, "thr=%d g=%d,%d,%d pwm=%d,%d,%d,%d dtmax=%lu\r\n",
+                throttle,
+                (int)(imu.gyro_x * 10), (int)(imu.gyro_y * 10), (int)(imu.gyro_z * 10),
+                pwm_fl, pwm_fr, pwm_rl, pwm_rr,
+                (unsigned long)(max_dt * 1000000.0f));
+        usart_tx(buffer);
+        max_dt = 0;
+      }
+
       // Printing
       // sprintf(
       //   buffer, "acc = (%.2f, %.2f, %.2f) | gyro = (%.2f, %.2f, %.2f) \r\n", 

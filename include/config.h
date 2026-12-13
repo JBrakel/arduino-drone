@@ -8,7 +8,7 @@
 // SHARED CONFIG
 // #define CPU_F 16000000UL
 #define CPU_F F_CPU
-#define BAUDRATE 9600
+#define BAUDRATE 38400
 #define NRF_ADDRESS {0x00, 0x00, 0x00, 0x00, 0x01}
 #define CHANNEL 76
 
