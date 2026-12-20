@@ -24,7 +24,6 @@
 #define MOTOR_RR LED_PIN_LEFT  // CW
 
 // TODO tune PID params
-// TODO I2C timeouts, so a corrupted transfer gives an error instead of hanging.
 // TODO The watchdog, so if the loop still hangs, the chip resets and the motors go off.
 // TODO angle mode
 // TODO rename LED_PIN to MOTOR positions
@@ -53,11 +52,13 @@ int main(){
   // Disable global interrupts during setup
   cli();
 
+  // Motors off first
+  led_init();
+  pwm_init();
+
   // Init
   usart_init();
   adc_init();
-  led_init();
-  pwm_init();
   timer_init();
   spi_init();
   nrf_init();
@@ -88,7 +89,6 @@ int main(){
   err = mpu6050_load_offsets();
   if(err){ usart_tx("accel not calibrated - send 'c' on a level surface\r\n"); }
   else{ usart_tx("accel offsets loaded\r\n"); }
-
   nrf_write_register(NRF_REG_STATUS, 0x70);
   
   // Enable global interrupts
@@ -203,6 +203,11 @@ int main(){
       pid_init(&pid_yaw);
     }
     else{
+      if(throttle < THROTTLE_LIFTOFF){
+        pid_roll.integral  = 0;
+        pid_pitch.integral = 0;
+        pid_yaw.integral   = 0;
+      }
       float pid_roll_out = pid_compute(&pid_roll, roll_sp, sensor_roll, dt);
       float pid_pitch_out = pid_compute(&pid_pitch, pitch_sp, sensor_pitch, dt);
       float pid_yaw_out = pid_compute(&pid_yaw, yaw_sp, sensor_yaw, dt);
@@ -220,6 +225,12 @@ int main(){
     if(pwm_fr > 255) pwm_fr = 255; if(pwm_fr < 0) pwm_fr = 0;
     if(pwm_rl > 255) pwm_rl = 255; if(pwm_rl < 0) pwm_rl = 0;
     if(pwm_rr > 255) pwm_rr = 255; if(pwm_rr < 0) pwm_rr = 0;
+
+    // Motor trim (after clamping: max 255 * 100 fits in int16)
+    pwm_fl = pwm_fl * TRIM_FL / 100;
+    pwm_fr = pwm_fr * TRIM_FR / 100;
+    pwm_rl = pwm_rl * TRIM_RL / 100;
+    pwm_rr = pwm_rr * TRIM_RR / 100;
 
     // Apply PWM values to motors
     pwm_set(MOTOR_FL, pwm_fl);

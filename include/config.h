@@ -70,6 +70,14 @@ typedef struct {
 // --------------------------------------------------------
 
 // PID
+#define THROTTLE_LIFTOFF 80
+
+// Motor trim in % (100 = unchanged), lower the strong motors
+#define TRIM_FL 90
+#define TRIM_FR 90
+#define TRIM_RL 100
+#define TRIM_RR 100
+
 typedef struct {
   float kp;
   float ki;
