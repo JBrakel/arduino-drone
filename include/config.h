@@ -87,6 +87,7 @@ typedef struct {
 #define MPU6050_WHO_AM_I_VALUE  0x68
 #define MPU6050_ERR_WRONG_ID    0x01
 #define MPU6050_PWR_MGMT_1      0x6B
+#define I2C_TIMEOUT             1000
 
 // --------------------------------------------------------
 
